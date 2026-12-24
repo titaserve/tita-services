@@ -309,7 +309,7 @@
 <section id="order-online">
   <div class="wrap">
     <h2>Order Online</h2>
-    <p class="sub">Pick your dishes and a pickup day. We'll text you to confirm your total, and you pay by Zelle.</p>
+    <p class="sub">Pick your dishes and a pickup day. Pay by card online, or order now and pay by Zelle after we confirm.</p>
     <div class="closed-banner" id="closedBanner"></div>
     <div class="order-wrap" id="orderWrap">
       <div class="ocard" id="orderItems"></div>
@@ -358,7 +358,7 @@
     <div class="steps">
       <div class="step"><h3>Send your order</h3><p>Use Order Online to pick your dishes and pickup day, at least a day ahead.</p></div>
       <div class="step"><h3>Get your total</h3><p>We'll text you to confirm your order, your total, and your pickup time.</p></div>
-      <div class="step"><h3>Pick up &amp; enjoy</h3><p>Pay with Zelle. We'll send the details with your confirmation.</p></div>
+      <div class="step"><h3>Pick up &amp; enjoy</h3><p>Pay by card when you order, or by Zelle after we confirm. Then pick up and enjoy.</p></div>
     </div>
     <div class="two" style="margin-top:22px">
       <div class="box">
@@ -416,7 +416,7 @@ const ORDER_ENDPOINT = 'https://script.google.com/macros/s/AKfycbzqwCxFwe18w_XhL
   const tabsBox = $('menuTabs'), panelsBox = $('menuPanels'), itemsBox = $('orderItems');
   const sumList = $('sumList'), form = $('orderForm'), btn = $('placeBtn'), msg = $('oMsg'), dateSel = $('oDate');
   const qty = {};
-  let status = { open: true, fullDates: [], cookingDays: [], blockedDates: [], daysAhead: 21 };
+  let status = { open: true, fullDates: [], cookingDays: [], blockedDates: [], daysAhead: 21, payments: { card: false, payLater: true, mode: 'test' } };
 
   // Backup menu read from the page itself.
   let MENU = [];
@@ -495,6 +495,35 @@ const ORDER_ENDPOINT = 'https://script.google.com/macros/s/AKfycbzqwCxFwe18w_XhL
     return Object.keys(qty).filter(function (k) { return qty[k] > 0; }).map(function (k) { return { name: k, qty: qty[k] }; });
   }
 
+  /* ---------- card payment (Stripe) ---------- */
+  const st = document.createElement('style');
+  st.textContent = '#payBtn{width:100%;border:0;cursor:pointer;font-family:inherit;margin-top:6px}#payBtn:disabled{opacity:.5;cursor:not-allowed}' +
+    '.paynote{font-size:12.5px;color:var(--muted);text-align:center;margin-top:8px}.paynote.test{color:#8e3417;font-weight:600}' +
+    '.or{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:12px;margin:10px 0 2px}.or:before,.or:after{content:"";flex:1;height:1px;background:var(--line)}';
+  document.head.appendChild(st);
+  const payBtn = el('button', 'btn btn-gold', 'Pay with card'); payBtn.id = 'payBtn'; payBtn.type = 'button'; payBtn.style.display = 'none';
+  const payNote = el('div', 'paynote'); payNote.style.display = 'none';
+  const orLine = el('div', 'or', 'or'); orLine.style.display = 'none';
+  btn.before(payBtn, payNote, orLine);
+  function cartTotal() {
+    let total = 0, unpriced = false;
+    chosen().forEach(function (it) { const m = byName(it.name) || {}; if (m.price != null) total += m.price * it.qty; else unpriced = true; });
+    return { total: total, unpriced: unpriced };
+  }
+  function updatePay() {
+    const p = status.payments || {}; const t = cartTotal();
+    payBtn.style.display = p.card ? '' : 'none';
+    btn.style.display = (!p.card || p.payLater) ? '' : 'none';
+    orLine.style.display = p.card && p.payLater ? '' : 'none';
+    btn.textContent = p.card ? 'Order now, pay later (Zelle)' : 'Place Order';
+    if (!p.card) { payNote.style.display = 'none'; return; }
+    payNote.style.display = ''; payNote.className = 'paynote';
+    if (!chosen().length) { payBtn.disabled = true; payBtn.textContent = 'Pay with card'; payNote.textContent = 'Secure card payment by Stripe.'; }
+    else if (t.unpriced) { payBtn.disabled = true; payBtn.textContent = 'Pay with card'; payNote.textContent = 'Some dishes in your order don\u2019t have a price yet' + (p.payLater ? ', so choose pay later below.' : '.'); }
+    else { payBtn.disabled = false; payBtn.textContent = 'Pay ' + money(t.total) + ' with card'; payNote.textContent = 'Secure card payment by Stripe. Card details never touch this site.'; }
+    if (p.mode === 'test') { payNote.className = 'paynote test'; payNote.textContent += ' TEST MODE: no real money. Use card [card number redacted], any future date, any CVC.'; }
+  }
+
   /* ---------- summary + sticky bar ---------- */
   function renderSummary() {
     const c = chosen(); sumList.innerHTML = '';
@@ -515,7 +544,7 @@ const ORDER_ENDPOINT = 'https://script.google.com/macros/s/AKfycbzqwCxFwe18w_XhL
       sumList.after(t);
     }
     $('cartText').textContent = count + (count === 1 ? ' item' : ' items') + (total ? ' · ' + money(total) + (unpriced ? '+' : '') : '');
-    updateBar();
+    updateBar(); if (typeof updatePay === 'function') updatePay();
   }
   let summaryVisible = false;
   function updateBar() { $('cartBar').classList.toggle('show', chosen().length > 0 && !summaryVisible && !$('orderWrap').classList.contains('order-closed')); }
@@ -550,7 +579,7 @@ const ORDER_ENDPOINT = 'https://script.google.com/macros/s/AKfycbzqwCxFwe18w_XhL
   function clearMsg() { msg.className = 'omsg'; msg.textContent = ''; }
   function setClosed(text) {
     $('closedBanner').textContent = text || "We're not taking orders right now. Please check back soon!";
-    $('closedBanner').classList.add('show'); $('orderWrap').classList.add('order-closed'); btn.disabled = true; updateBar();
+    $('closedBanner').classList.add('show'); $('orderWrap').classList.add('order-closed'); btn.disabled = true; payBtn.disabled = true; updateBar();
   }
 
   /* ---------- load from the sheet ---------- */
@@ -558,54 +587,101 @@ const ORDER_ENDPOINT = 'https://script.google.com/macros/s/AKfycbzqwCxFwe18w_XhL
   function load() {
     if (!ORDER_ENDPOINT) return Promise.resolve();
     return fetch(ORDER_ENDPOINT).then(function (r) { return r.json(); }).then(function (s) {
-      status = { open: !!s.open, fullDates: s.fullDates || [], cookingDays: s.cookingDays || [], blockedDates: s.blockedDates || [], daysAhead: s.daysAhead || 21 };
+      status = { open: !!s.open, fullDates: s.fullDates || [], cookingDays: s.cookingDays || [], blockedDates: s.blockedDates || [], daysAhead: s.daysAhead || 21,
+        payments: s.payments || { card: false, payLater: true, mode: 'test' } };
       if (Array.isArray(s.menu) && s.menu.length) { MENU = s.menu; renderMenu(); renderOrderList(); }
-      buildDates();
+      buildDates(); updatePay();
       if (!status.open) setClosed(s.message);
     }).catch(function () {});
   }
   load();
 
   /* ---------- submit ---------- */
-  form.addEventListener('submit', function (e) {
-    e.preventDefault(); clearMsg();
+  function collect() {
+    clearMsg();
     const order = {
       name: $('oName').value.trim(), phone: $('oPhone').value.trim(), email: $('oEmail').value.trim(),
       pickupDate: dateSel.value, notes: $('oNotes').value.trim(), website: $('oWebsite').value, items: chosen()
     };
-    if (!order.items.length) return show('Please add at least one item.', 'err');
-    if (!order.name || !order.phone) return show('Please enter your name and phone number.', 'err');
-    if (!order.pickupDate) return show('Please choose a pickup day.', 'err');
-    if (order.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(order.email)) return show('That email address does not look right.', 'err');
+    if (!order.items.length) { show('Please add at least one item.', 'err'); return null; }
+    if (!order.name || !order.phone) { show('Please enter your name and phone number.', 'err'); return null; }
+    if (!order.pickupDate) { show('Please choose a pickup day.', 'err'); return null; }
+    if (order.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(order.email)) { show('That email address does not look right.', 'err'); return null; }
+    return order;
+  }
+  function doneScreen(title, lines) {
+    const card = $('summaryCard'); card.innerHTML = '';
+    const box = el('div', 'done'); box.appendChild(el('div', 'check', '\u2713')); box.appendChild(el('h3', null, title));
+    lines.forEach(function (l) { if (!l) return; const p = el('p'); if (Array.isArray(l)) l.forEach(function (part) { p.append(part.b ? el('b', null, part.b) : part); }); else p.textContent = l; box.appendChild(p); });
+    card.appendChild(box); Object.keys(qty).forEach(function (k) { qty[k] = 0; }); $('cartBar').classList.remove('show');
+    card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+  function handleError(res, order) {
+    if (res.closed) setClosed(res.error);
+    if (res.full || res.badDate) { if (res.full) status.fullDates.push(order.pickupDate); load(); }
+    if (res.soldOut) load();
+    show(res.error || 'Something went wrong. Please try again.', res.full || res.badDate || res.soldOut ? 'warn' : 'err');
+  }
 
-    btn.disabled = true; btn.textContent = 'Sending…';
+  // Pay later (Zelle) or no card payments: the original order flow.
+  form.addEventListener('submit', function (e) {
+    e.preventDefault();
+    const order = collect(); if (!order) return;
+    const label = btn.textContent; btn.disabled = true; btn.textContent = 'Sending\u2026';
     const done = function (res) {
-      const card = $('summaryCard'); card.innerHTML = '';
-      const box = el('div', 'done'); box.appendChild(el('div', 'check', '✓')); box.appendChild(el('h3', null, 'Order received!'));
-      const p = el('p'); p.append('Order '); p.appendChild(el('b', null, res.orderId)); p.append('. We’ll text you soon to confirm your total and pickup time.');
-      box.appendChild(p);
-      if (res.total) box.appendChild(el('p', null, 'Estimated total: ' + res.total));
-      if (order.email) box.appendChild(el('p', null, 'A receipt is on its way to ' + order.email + '.'));
-      card.appendChild(box); Object.keys(qty).forEach(function (k) { qty[k] = 0; }); $('cartBar').classList.remove('show');
-      card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      doneScreen('Order received!', [
+        ['Order ', { b: res.orderId }, '. We\u2019ll text you soon to confirm your total and pickup time.'],
+        res.total ? 'Estimated total: ' + res.total : '',
+        order.email ? 'A receipt is on its way to ' + order.email + '.' : ''
+      ]);
     };
     if (!ORDER_ENDPOINT) { setTimeout(function () { done({ orderId: 'DEMO (not sent)' }); }, 500); return; }
+    fetch(ORDER_ENDPOINT, { method: 'POST', body: JSON.stringify(order) })
+      .then(function (r) { return r.json(); })
+      .then(function (res) { if (res.ok) return done(res); btn.disabled = false; btn.textContent = label; handleError(res, order); })
+      .catch(function () { show("We couldn't send your order. Please try again, or email titaservices.orders@gmail.com.", 'err'); btn.disabled = false; btn.textContent = label; });
+  });
 
+  // Pay now by card: create the order, then go to Stripe's secure checkout page.
+  payBtn.addEventListener('click', function () {
+    const order = collect(); if (!order) return;
+    order.action = 'checkout';
+    const label = payBtn.textContent; payBtn.disabled = true; payBtn.textContent = 'Opening secure checkout\u2026';
     fetch(ORDER_ENDPOINT, { method: 'POST', body: JSON.stringify(order) })
       .then(function (r) { return r.json(); })
       .then(function (res) {
-        if (res.ok) return done(res);
-        btn.disabled = false; btn.textContent = 'Place Order';
-        if (res.closed) setClosed(res.error);
-        if (res.full || res.badDate) { if (res.full) status.fullDates.push(order.pickupDate); load(); }
-        if (res.soldOut) load();
-        show(res.error || 'Something went wrong. Please try again.', res.full || res.badDate || res.soldOut ? 'warn' : 'err');
+        if (res.ok && res.checkoutUrl && /^https:\/\/checkout\.stripe\.com\//.test(res.checkoutUrl)) { window.location.href = res.checkoutUrl; return; }
+        payBtn.disabled = false; payBtn.textContent = label; handleError(res, order);
       })
-      .catch(function () {
-        show("We couldn't send your order. Please try again, or email titaservices.orders@gmail.com.", 'err');
-        btn.disabled = false; btn.textContent = 'Place Order';
-      });
+      .catch(function () { show("We couldn't start the card payment. Please try again.", 'err'); payBtn.disabled = false; payBtn.textContent = label; });
   });
+
+  // Coming back from Stripe.
+  (function () {
+    const q = new URLSearchParams(window.location.search);
+    const sid = q.get('paid'), cancelled = q.get('cancelled');
+    if (!sid && !cancelled) return;
+    try { history.replaceState(null, '', window.location.pathname + '#order-online'); } catch (e) {}
+    setTimeout(function () { $('order-online').scrollIntoView({ block: 'start' }); }, 50);
+    if (cancelled) { show('Payment cancelled. Nothing was charged. You can try again or choose another option.', 'warn'); return; }
+    show('Confirming your payment\u2026', 'warn');
+    fetch(ORDER_ENDPOINT, { method: 'POST', body: JSON.stringify({ action: 'confirm', sessionId: sid }) })
+      .then(function (r) { return r.json(); })
+      .then(function (res) {
+        if (res.ok && res.paid) {
+          doneScreen('Payment received!', [
+            ['Order ', { b: res.orderId }, ' is paid' + (res.amount ? ' (' + res.amount + ')' : '') + '. Thank you!'],
+            res.pickup ? 'Pickup day: ' + res.pickup + '. We\u2019ll text you with the pickup time.' : 'We\u2019ll text you with the pickup time.',
+            res.email ? 'A receipt is on its way to ' + res.email + '.' : ''
+          ]);
+        } else if (res.ok) {
+          show('Your payment is still processing. If you were charged, we\u2019ll confirm by text. Order ' + (res.orderId || '') + '.', 'warn');
+        } else {
+          show(res.error || 'We couldn\u2019t confirm your payment. If you were charged, please email titaservices.orders@gmail.com.', 'err');
+        }
+      })
+      .catch(function () { show('We couldn\u2019t confirm your payment. If you were charged, please email titaservices.orders@gmail.com.', 'err'); });
+  })();
 })();
 </script>
 </body>
